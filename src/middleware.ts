@@ -43,6 +43,7 @@ export function middleware(request: NextRequest) {
       'https://www.zevapp.com',
       'https://web.zevapp.com',
       'https://adminportal.zevapp.com',
+      'https://pay.zevapp.com',
     ];
     const isAllowed =
       !origin ||
