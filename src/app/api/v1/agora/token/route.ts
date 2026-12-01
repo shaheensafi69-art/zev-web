@@ -8,14 +8,16 @@ const SAFE_CHANNEL_RE = /^[a-zA-Z0-9_-]{3,63}$/;
 
 function buildCorsHeaders(req: NextRequest): Record<string, string> {
   const origin = req.headers.get('origin') || '';
-  const allowed =
-    origin === 'https://web.zevapp.com' ||
+  const isAllowedOrigin =
+    origin === 'https://zevapp.com' ||
     origin === 'https://www.zevapp.com' ||
+    origin === 'https://web.zevapp.com' ||
     origin === 'https://adminportal.zevapp.com' ||
+    origin.endsWith('.zevapp.com') ||
     origin.startsWith('http://localhost:') ||
-    origin.startsWith('http://127.0.0.1:')
-      ? origin
-      : 'https://web.zevapp.com';
+    origin.startsWith('http://127.0.0.1:');
+
+  const allowed = isAllowedOrigin ? origin : 'https://zevapp.com';
 
   return {
     'Access-Control-Allow-Origin': allowed,
@@ -27,7 +29,8 @@ function buildCorsHeaders(req: NextRequest): Record<string, string> {
 }
 
 function deriveAgoraUid(userId: string): number {
-  const hash = crypto.createHash('sha256').update(userId, 'utf8').digest();
+  const cleanId = (userId || '').trim().toLowerCase();
+  const hash = crypto.createHash('sha256').update(cleanId, 'utf8').digest();
   const raw = hash.readUInt32BE(0) & 0x7fffffff;
   return raw === 0 ? 1 : raw;
 }
@@ -173,7 +176,9 @@ export async function POST(req: NextRequest) {
     }
 
     const hostId = String(streamRow.host_id || '');
-    if (hostId !== user.id) {
+    let isPublisher = hostId === user.id;
+
+    if (!isPublisher) {
       // Respect user blocks
       const { data: blockRows } = await admin
         .from('user_blocks')
@@ -186,11 +191,23 @@ export async function POST(req: NextRequest) {
           { status: 403, headers: cors }
         );
       }
+
+      // Check if user has an accepted stage request to co-host / broadcast on stage
+      const { data: stageReq } = await admin
+        .from('live_stage_requests')
+        .select('id, status')
+        .eq('stream_id', streamId)
+        .eq('user_id', user.id)
+        .eq('status', 'accepted')
+        .maybeSingle();
+
+      if (stageReq) {
+        isPublisher = true;
+      }
     }
 
     channelName = String(streamRow.agora_channel || `zev_live_${streamId.replace(/-/g, '')}`).trim();
-    // Strictly only the host publishes media; all viewers are subscribers
-    rtcRole = hostId === user.id ? RtcRole.PUBLISHER : RtcRole.SUBSCRIBER;
+    rtcRole = isPublisher ? RtcRole.PUBLISHER : RtcRole.SUBSCRIBER;
     resourceId = streamId;
   }
 
